@@ -51,7 +51,7 @@ def current_user(
     if not session or session.expires_at < now():
         raise HTTPException(401, 'Сеанс истёк')
     user = db.get(User, session.user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.deleted_at:
         raise HTTPException(401, 'Пользователь недоступен')
     if request.method not in {'GET', 'HEAD', 'OPTIONS'} and not hmac.compare_digest(csrf or '', session.csrf_token):
         raise HTTPException(403, 'Недействительный CSRF-токен')
@@ -64,4 +64,3 @@ def admin_user(user: User = Depends(current_user)) -> User:
     if not user.is_admin:
         raise HTTPException(403, 'Требуются права администратора')
     return user
-

@@ -20,8 +20,8 @@ def make_user(name):
 
 def signed_client(user):
     client = TestClient(app)
-    response = client.post('/api/auth/login', json={'username': user.username, 'password': 'test-password-123'})
-    assert response.status_code == 200, response.text
+    response = client.post('/api/sessions', json={'username': user.username, 'password': 'test-password-123'})
+    assert response.status_code == 201, response.text
     client.headers['X-CSRF-Token'] = response.json()['csrf']
     return client
 
@@ -44,29 +44,30 @@ def test_full_task_flow():
     assert x.get(f'/api/tasks/{tid}').status_code == 404
     assert all(t['id'] != tid for t in ok(x.get('/api/tasks')))
     assert ok(e1.get(f'/api/tasks/{tid}'))['unread']
-    assert ok(e1.post(f'/api/tasks/{tid}/seen'))['status'] == 'read'
-    assert ok(e1.post(f'/api/tasks/{tid}/start'))['status'] == 'in_progress'
+    assert ok(e1.put(f'/api/tasks/{tid}/read-receipts/me'))['user_id'] == first.id
+    assert ok(e1.get(f'/api/tasks/{tid}'))['status'] == 'read'
+    assert ok(e1.patch(f'/api/tasks/{tid}', json={'status': 'in_progress'}))['status'] == 'in_progress'
     ok(e1.post(f'/api/tasks/{tid}/comments', json={'body': 'Приступил к работе'}), 201)
     ok(e1.post(f'/api/tasks/{tid}/files', files={'upload': ('note.txt', b'hello', 'text/plain')}), 201)
     request = ok(e1.post(f'/api/tasks/{tid}/deadline-requests', json={'proposed_due_at': (now()+timedelta(days=5)).isoformat(), 'reason': 'Нужны дополнительные данные'}), 201)
-    assert ok(a.post(f'/api/tasks/{tid}/deadline-requests/{request["id"]}/decision', json={'approve': True}))['status'] == 'approved'
+    assert ok(a.patch(f'/api/tasks/{tid}/deadline-requests/{request["id"]}', json={'status': 'approved'}))['status'] == 'approved'
     assert ok(e1.patch(f'/api/tasks/{tid}', json={'executor_id': second.id}))['status'] == 'in_progress'
     assert ok(e1.get(f'/api/tasks/{tid}'))['status'] == 'in_progress'  # бывший участник сохраняет доступ
     assert ok(e2.get(f'/api/tasks/{tid}'))['unread']
-    ok(e2.post(f'/api/tasks/{tid}/seen'))
-    assert ok(e2.post(f'/api/tasks/{tid}/submit-review'))['status'] == 'review'
-    assert ok(r.post(f'/api/tasks/{tid}/return'))['status'] == 'in_progress'
-    assert ok(e2.post(f'/api/tasks/{tid}/submit-review'))['status'] == 'review'
-    done = ok(r.post(f'/api/tasks/{tid}/complete'))
+    ok(e2.put(f'/api/tasks/{tid}/read-receipts/me'))
+    assert ok(e2.patch(f'/api/tasks/{tid}', json={'status': 'review'}))['status'] == 'review'
+    assert ok(r.patch(f'/api/tasks/{tid}', json={'status': 'in_progress'}))['status'] == 'in_progress'
+    assert ok(e2.patch(f'/api/tasks/{tid}', json={'status': 'review'}))['status'] == 'review'
+    done = ok(r.patch(f'/api/tasks/{tid}', json={'status': 'done'}))
     assert done['status'] == 'done' and done['completed_at']
-    reopened = ok(a.post(f'/api/tasks/{tid}/reopen'))
+    reopened = ok(a.patch(f'/api/tasks/{tid}', json={'status': 'in_progress'}))
     assert reopened['status'] == 'in_progress' and reopened['completed_at'] is None
-    assert ok(a.post(f'/api/tasks/{tid}/cancel', json={'reason': ''}))['status'] == 'cancelled'
+    assert ok(a.patch(f'/api/tasks/{tid}', json={'status': 'cancelled', 'cancel_reason': ''}))['status'] == 'cancelled'
     detail = ok(a.get(f'/api/tasks/{tid}'))
     assert len(detail['comments']) == 1 and len(detail['files']) == 1 and len(detail['history']) >= 10
     file_id = detail['files'][0]['id']
     assert a.get(f'/api/tasks/{tid}/files/{file_id}').status_code == 200
-    export = a.get('/api/tasks/export?type=important')
+    export = a.get('/api/tasks.xlsx?type=important')
     assert export.status_code == 200 and export.content[:2] == b'PK'
     with SessionLocal() as db:
         notifications = db.scalars(select(Notification).where(Notification.task_id == tid)).all()
@@ -83,8 +84,8 @@ def test_admin_creates_cyrillic_login():
     username = f'Иван_{uuid4().hex[:8]}'
     created = ok(client.post('/api/users', json={'username': username, 'full_name': 'Иван', 'password': 'test-password-123'}), 201)
     assert created['username'] == username
-    login = TestClient(app).post('/api/auth/login', json={'username': username, 'password': 'test-password-123'})
-    assert login.status_code == 200
+    login = TestClient(app).post('/api/sessions', json={'username': username, 'password': 'test-password-123'})
+    assert login.status_code == 201
 
 
 def test_telegram_queue_and_read_button(monkeypatch):
@@ -121,12 +122,12 @@ def test_telegram_queue_and_read_button(monkeypatch):
     adapter = FakeTelegram()
     send_pending(adapter)
     assert not adapter.sent  # без подключения задача ждёт в очереди
-    first = ok(e.post('/api/telegram/link'))
+    first = ok(e.post('/api/telegram-links'), 201)
     assert len(first['code']) == 10 and first['bot_url'] == 'https://t.me/test_bot'
-    assert ok(e.get(f"/api/telegram/link/{first['id']}"))['status'] == 'pending'
-    assert a.get(f"/api/telegram/link/{first['id']}").status_code == 404
-    second = ok(e.post('/api/telegram/link'))
-    assert ok(e.get(f"/api/telegram/link/{first['id']}"))['status'] == 'replaced'
+    assert ok(e.get(f"/api/telegram-links/{first['id']}"))['status'] == 'pending'
+    assert a.get(f"/api/telegram-links/{first['id']}").status_code == 404
+    second = ok(e.post('/api/telegram-links'), 201)
+    assert ok(e.get(f"/api/telegram-links/{first['id']}"))['status'] == 'replaced'
     chat_id = 5_412_118_400  # реальные Telegram ID могут превышать предел INTEGER
     handle_private_message(adapter, chat_id, '/start')
     assert 'код' in adapter.texts[-1][1].lower()
@@ -136,8 +137,8 @@ def test_telegram_queue_and_read_button(monkeypatch):
     assert adapter.texts[-1][0] == chat_id
     assert 'аккаунт' in adapter.texts[-1][1].lower()
     assert 'подключён' in adapter.texts[-1][1].lower()
-    assert ok(e.get(f"/api/telegram/link/{second['id']}"))['status'] == 'connected'
-    assert ok(e.get('/api/auth/me'))['user']['telegram_connected']
+    assert ok(e.get(f"/api/telegram-links/{second['id']}"))['status'] == 'connected'
+    assert ok(e.get('/api/sessions/current'))['user']['telegram_connected']
     handle_private_message(adapter, 987654321, f"/connect {second['code']}")
     assert 'неверен' in adapter.texts[-1][1].lower()
     send_pending(adapter)

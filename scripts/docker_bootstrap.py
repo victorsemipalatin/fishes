@@ -29,6 +29,7 @@ def main() -> None:
         connection.execute(text('CREATE SCHEMA IF NOT EXISTS app'))
     Base.metadata.create_all(engine)
     with engine.begin() as connection:
+        connection.execute(text('ALTER TABLE app.users ADD COLUMN IF NOT EXISTS deleted_at timestamptz'))
         chat_id_type = connection.scalar(text("""
             SELECT data_type FROM information_schema.columns
             WHERE table_schema = 'app' AND table_name = 'users'

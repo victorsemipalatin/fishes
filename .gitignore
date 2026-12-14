@@ -6,4 +6,5 @@ frontend/dist/
 __pycache__/
 .pytest_cache/
 data/
+logs/
 *.pyc

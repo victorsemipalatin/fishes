@@ -9,7 +9,10 @@ from .schemas import TASK_TYPES
 def user_public(user: User | None):
     if not user:
         return None
-    return {'id': user.id, 'username': user.username, 'full_name': user.full_name, 'is_admin': user.is_admin, 'is_active': user.is_active, 'telegram_connected': user.telegram_chat_id is not None}
+    return {'id': user.id, 'username': '' if user.deleted_at else user.username,
+            'full_name': f'{user.full_name} (удалён)' if user.deleted_at else user.full_name,
+            'is_admin': user.is_admin, 'is_active': user.is_active,
+            'telegram_connected': user.telegram_chat_id is not None, 'is_deleted': user.deleted_at is not None}
 
 
 def can_view(db: Session, task: Task, user: User) -> bool:
@@ -29,7 +32,7 @@ def get_active_user(db: Session, user_id: int | None) -> User | None:
     if user_id is None:
         return None
     user = db.get(User, user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.deleted_at:
         raise HTTPException(422, 'Пользователь не найден или отключён')
     return user
 
@@ -85,4 +88,3 @@ def visible_tasks_query(user: User):
     if not user.is_admin:
         query = query.where(or_(Task.visibility == 'public', exists().where(Participant.task_id == Task.id, Participant.user_id == user.id)))
     return query
-

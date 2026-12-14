@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -58,6 +59,8 @@ class TaskPatch(BaseModel):
     reviewer_id: int | None = None
     due_at: datetime | None = None
     visibility: str | None = None
+    status: Literal['in_progress', 'review', 'done', 'cancelled'] | None = None
+    cancel_reason: str | None = Field(default=None, max_length=2000)
 
     @field_validator('due_at')
     @classmethod
@@ -85,10 +88,6 @@ class CommentIn(BaseModel):
         return value.strip()
 
 
-class CancelIn(BaseModel):
-    reason: str = Field(default='', max_length=2000)
-
-
 class DeadlineIn(BaseModel):
     proposed_due_at: datetime
     reason: str = Field(min_length=1, max_length=2000)
@@ -97,4 +96,4 @@ class DeadlineIn(BaseModel):
 
 
 class DecisionIn(BaseModel):
-    approve: bool
+    status: Literal['approved', 'rejected']
