@@ -21,6 +21,21 @@ from .settings import settings
 app = FastAPI(title='Система поручений', version='0.1.0', docs_url='/api/docs', openapi_url='/api/openapi.json')
 log = logging.getLogger(__name__)
 LINK_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+TASK_TYPE_LABELS = {
+    'urgent': 'Срочный',
+    'recurring': 'Повторяющийся',
+    'optional': 'Опциональный',
+    'important': 'Важный',
+}
+TASK_STATUS_LABELS = {
+    'new': 'Новая',
+    'read': 'Прочитана',
+    'in_progress': 'В работе',
+    'review': 'На проверке',
+    'done': 'Выполнена',
+    'cancelled': 'Отменена',
+}
+TASK_VISIBILITY_LABELS = {'public': 'Открытый доступ', 'private': 'Закрытый доступ'}
 
 
 def compact(value):
@@ -195,7 +210,7 @@ def export_tasks(status: str | None = None, type: str | None = None, author_id: 
     ws.append(['№', 'Название', 'Тип', 'Статус', 'Автор', 'Исполнитель', 'Проверяющий', 'Доступ', 'Дата создания', 'Плановая дата', 'Фактическая дата', 'Просрочено'])
     safe = lambda value: "'" + value if isinstance(value, str) and value[:1] in {'=', '+', '-', '@'} else value
     for task in rows:
-        ws.append([task.id, safe(task.title), task.type, task.status, safe(task.author.full_name), safe(task.executor.full_name), safe(task.reviewer.full_name) if task.reviewer else '', task.visibility, iso(task.created_at), iso(task.due_at), iso(task.completed_at) or '', 'Да' if task.status not in {'done', 'cancelled'} and task.due_at < now() else 'Нет'])
+        ws.append([task.id, safe(task.title), TASK_TYPE_LABELS[task.type], TASK_STATUS_LABELS[task.status], safe(task.author.full_name), safe(task.executor.full_name), safe(task.reviewer.full_name) if task.reviewer else '', TASK_VISIBILITY_LABELS[task.visibility], iso(task.created_at), iso(task.due_at), iso(task.completed_at) or '', 'Да' if task.status not in {'done', 'cancelled'} and task.due_at < now() else 'Нет'])
     for cell in ws[1]:
         cell.font = Font(color='FFFFFF', bold=True)
         cell.fill = PatternFill('solid', fgColor='164A87')
@@ -206,7 +221,7 @@ def export_tasks(status: str | None = None, type: str | None = None, author_id: 
     stream = BytesIO()
     wb.save(stream)
     stream.seek(0)
-    return StreamingResponse(stream, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers={'Content-Disposition': 'attachment; filename="tasks.xlsx"'})
+    return StreamingResponse(stream, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers={'Content-Disposition': "attachment; filename=tasks.xlsx; filename*=UTF-8''%D0%9F%D0%BE%D1%80%D1%83%D1%87%D0%B5%D0%BD%D0%B8%D1%8F.xlsx"})
 
 
 @app.post('/api/tasks', status_code=201)
