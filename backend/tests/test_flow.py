@@ -1,6 +1,8 @@
 from datetime import timedelta
+from io import BytesIO
 from uuid import uuid4
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import select
 from app.auth import hash_password
 from app.db import SessionLocal
@@ -69,6 +71,10 @@ def test_full_task_flow():
     assert a.get(f'/api/tasks/{tid}/files/{file_id}').status_code == 200
     export = a.get('/api/tasks.xlsx?type=important')
     assert export.status_code == 200 and export.content[:2] == b'PK'
+    sheet = load_workbook(BytesIO(export.content), read_only=True).active
+    exported_task = next(row for row in sheet.iter_rows(min_row=2, values_only=True) if row[0] == tid)
+    assert exported_task[2:4] == ('Важный', 'Отменена')
+    assert exported_task[7] == 'Закрытый доступ'
     with SessionLocal() as db:
         notifications = db.scalars(select(Notification).where(Notification.task_id == tid)).all()
         assert any(n.user_id == second.id and n.kind == 'assigned' for n in notifications)

@@ -32,3 +32,54 @@
 .user-delete-confirm .secondary,.user-delete-confirm .danger-button{font-size:11px;min-height:32px;padding:7px 11px}
 .user-delete-confirm button:disabled,.user-row button:disabled{opacity:.55;cursor:default}
 .user-delete-confirm .user-delete-error{margin:0 0 12px;padding:9px 11px;border-radius:6px;background:#fff0ed;color:#a83f35;font-weight:700}
+
+.task-panel table{min-width:1080px}
+.task-panel th{font-size:11px;letter-spacing:.08em;padding:14px 16px}
+.task-panel td{font-size:13px;line-height:1.45;padding:17px 16px}
+.task-panel .task-name{font-size:15px;line-height:1.4;white-space:normal;max-width:330px}
+.task-panel .task-sub{font-size:12px;margin-top:6px}
+.task-panel .type,.task-panel .status{font-size:12px;padding:6px 10px}
+.task-panel .panel-top p{font-size:12px}
+.task-panel .filters input,.task-panel .filters select,.task-panel .filters .check{font-size:13px}
+
+.stats .stat span{font-size:14px;line-height:1.4}
+.stats .stat strong{font-size:34px;line-height:1.2}
+@media(max-width:600px){.stats .stat span{font-size:13px}.stats .stat strong{font-size:28px}}
+.list-actions{display:flex;justify-content:flex-end;margin-bottom:24px}
+
+/* Верхняя навигация */
+.app-shell{flex-direction:column}
+.sidebar{width:100%;min-width:0;min-height:0;padding:12px 28px;flex-direction:row;align-items:center;gap:24px;position:sticky;top:0;z-index:10;box-shadow:0 2px 10px #0b1d3526}
+.brand{padding:0;flex:0 0 auto}
+.nav{flex:1;flex-direction:row;align-items:center;min-width:0;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.nav button{flex:0 0 auto;white-space:nowrap;padding:0 12px;font-size:13px;justify-content:flex-start}
+.nav button b{margin-left:2px}
+.sidebar-foot{flex:0 0 auto;padding:0 0 0 18px;border:0;background:transparent;color:#d5deec;text-align:left}
+.sidebar-foot:hover{color:#fff}
+.sidebar-foot .user-meta{min-width:0}
+.sidebar-foot strong{max-width:160px}
+.topbar{height:54px}
+.topbar-right{margin-left:auto}
+@media(max-width:1100px){
+  .sidebar{width:100%;min-width:0;padding:10px 18px;gap:12px}
+  .nav button{padding:0 9px;font-size:12px}
+  .nav button span{width:18px;font-size:16px}
+  .sidebar-foot strong{max-width:120px}
+}
+@media(max-width:850px){
+  .sidebar{width:100%;min-width:0;padding:10px 14px;gap:10px}
+  .brand{padding:0}
+  .nav button{font-size:12px;justify-content:flex-start;padding:0 10px}
+  .nav button span{font-size:17px;width:18px}
+  .nav button b{display:none}
+  .sidebar-foot{padding-left:10px}
+  .sidebar-foot .user-meta{display:none}
+}
+@media(max-width:600px){
+  .sidebar{flex-wrap:wrap;justify-content:space-between;gap:8px}
+  .brand>div{display:block}
+  .nav{order:3;flex:0 0 100%;width:100%;gap:4px;padding-bottom:2px}
+  .nav button{height:39px}
+  .sidebar-foot{padding-left:0}
+  .topbar{height:48px}
+}
