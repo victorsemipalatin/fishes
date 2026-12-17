@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "audit": {
+      "commit": "12a35cc5f003ec08dcb6dd828ed0d059904902cd",
+      "computedHash": "332c3d48884acc7a028fc2f740a40715e19186d33f2348dd0b08d67b3dbf7740",
+      "skillPath": "skills/audit/SKILL.md",
+      "source": "0design/unslop-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

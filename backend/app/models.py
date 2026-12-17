@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -10,13 +10,18 @@ def now():
 
 class User(Base):
     __tablename__ = 'users'
+    __table_args__ = (
+        CheckConstraint('(messenger_provider IS NULL) = (messenger_user_id IS NULL)', name='ck_users_messenger_identity'),
+        UniqueConstraint('messenger_provider', 'messenger_user_id', name='uq_users_messenger_identity'),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(160))
     password_hash: Mapped[str] = mapped_column(Text)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    messenger_provider: Mapped[str | None] = mapped_column(String(32))
+    messenger_user_id: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -32,6 +37,15 @@ class AuthSession(Base):
 
 class Task(Base):
     __tablename__ = 'tasks'
+    __table_args__ = (
+        CheckConstraint("type IN ('urgent', 'recurring', 'optional', 'important')", name='ck_tasks_type'),
+        CheckConstraint("status IN ('new', 'read', 'in_progress', 'review', 'done', 'cancelled')", name='ck_tasks_status'),
+        CheckConstraint("visibility IN ('public', 'private')", name='ck_tasks_visibility'),
+        Index('ix_tasks_due_id', 'due_at', 'id'),
+        Index('ix_tasks_executor_due', 'executor_id', 'due_at'),
+        Index('ix_tasks_reviewer_due', 'reviewer_id', 'due_at'),
+        Index('ix_tasks_status_due', 'status', 'due_at'),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(250))
     description: Mapped[str] = mapped_column(Text, default='')
@@ -83,6 +97,7 @@ class TaskComment(Base):
 
 class TaskFile(Base):
     __tablename__ = 'task_files'
+    __table_args__ = (CheckConstraint('size >= 0', name='ck_task_files_size'),)
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey('app.tasks.id', ondelete='CASCADE'), index=True)
     uploaded_by: Mapped[int] = mapped_column(ForeignKey('app.users.id'))
@@ -94,8 +109,23 @@ class TaskFile(Base):
     uploader: Mapped[User] = relationship()
 
 
+class CommentFile(Base):
+    __tablename__ = 'comment_files'
+    __table_args__ = (CheckConstraint('size >= 0', name='ck_comment_files_size'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    comment_id: Mapped[int] = mapped_column(ForeignKey('app.task_comments.id', ondelete='CASCADE'), index=True)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey('app.users.id'))
+    filename: Mapped[str] = mapped_column(String(255))
+    storage_key: Mapped[str] = mapped_column(String(64), unique=True)
+    mime_type: Mapped[str] = mapped_column(String(200))
+    size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    uploader: Mapped[User] = relationship()
+
+
 class DeadlineRequest(Base):
     __tablename__ = 'deadline_requests'
+    __table_args__ = (CheckConstraint("status IN ('pending', 'approved', 'rejected')", name='ck_deadline_requests_status'),)
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey('app.tasks.id', ondelete='CASCADE'), index=True)
     requester_id: Mapped[int] = mapped_column(ForeignKey('app.users.id'))
@@ -104,20 +134,26 @@ class DeadlineRequest(Base):
     status: Mapped[str] = mapped_column(String(20), default='pending')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    decided_by: Mapped[int | None] = mapped_column(ForeignKey('app.users.id'))
     requester: Mapped[User] = relationship(foreign_keys=[requester_id])
 
 
-class TelegramLink(Base):
-    __tablename__ = 'telegram_links'
+class MessengerLink(Base):
+    __tablename__ = 'messenger_links'
+    __table_args__ = (UniqueConstraint('user_id', 'provider', name='uq_messenger_links_user_provider'),)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('app.users.id', ondelete='CASCADE'))
+    provider: Mapped[str] = mapped_column(String(32))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Notification(Base):
     __tablename__ = 'notifications'
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'sent')", name='ck_notifications_status'),
+        CheckConstraint('attempts >= 0', name='ck_notifications_attempts'),
+        Index('ix_notifications_status_id', 'status', 'id'),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('app.users.id'))
     task_id: Mapped[int] = mapped_column(ForeignKey('app.tasks.id'))

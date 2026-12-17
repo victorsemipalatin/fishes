@@ -3,7 +3,7 @@ from io import BytesIO
 from pathlib import Path
 import logging
 import secrets
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import String, cast, delete, or_, select
 from sqlalchemy.orm import Session
@@ -13,14 +13,26 @@ from openpyxl.styles import Font, PatternFill
 from .auth import admin_user, current_user, hash_password, make_session, token_hash, verify_password
 from .core import event, get_active_user, get_task, iso, notify, participant, task_public, user_public, validate_type, validate_visibility, visible_tasks_query
 from .db import get_db
-from .models import AuthSession, DeadlineRequest, Notification, Participant, Task, TaskComment, TaskEvent, TaskFile, TelegramLink, User, now
+from .models import AuthSession, CommentFile, DeadlineRequest, MessengerLink, Notification, Participant, Task, TaskComment, TaskEvent, TaskFile, User, now
 from .schemas import CommentIn, DeadlineIn, DecisionIn, LoginIn, TaskIn, TaskPatch, UserIn, UserPatch
 from .settings import settings
+from .telegram import TelegramAdapter
 
 
 app = FastAPI(title='Система поручений', version='0.1.0', docs_url='/api/docs', openapi_url='/api/openapi.json')
 log = logging.getLogger(__name__)
 LINK_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+
+
+def telegram_bot_ready() -> bool:
+    adapter = TelegramAdapter(settings.telegram_bot_token, timeout=5)
+    try:
+        adapter.api('getMe', {})
+        return True
+    except Exception:
+        return False
+    finally:
+        adapter.client.close()
 TASK_TYPE_LABELS = {
     'urgent': 'Срочный',
     'recurring': 'Повторяющийся',
@@ -49,8 +61,9 @@ def deadline_request_public(item: DeadlineRequest):
             'reason': item.reason, 'status': item.status, 'created_at': iso(item.created_at), 'decided_at': iso(item.decided_at)}
 
 
-def comment_public(item: TaskComment):
-    return {'id': item.id, 'body': item.body, 'author': user_public(item.author), 'created_at': iso(item.created_at)}
+def comment_public(item: TaskComment, files=()):
+    return {'id': item.id, 'body': item.body, 'author': user_public(item.author), 'created_at': iso(item.created_at),
+            'files': [file_public(file) for file in files]}
 
 
 def event_public(item: TaskEvent):
@@ -60,6 +73,17 @@ def event_public(item: TaskEvent):
 def file_public(item: TaskFile):
     return {'id': item.id, 'filename': item.filename, 'size': item.size,
             'uploaded_by': user_public(item.uploader), 'created_at': iso(item.created_at)}
+
+
+def comments_public(db: Session, task_id: int):
+    comments = db.scalars(select(TaskComment).where(TaskComment.task_id == task_id).order_by(TaskComment.id)).all()
+    if not comments:
+        return []
+    files = db.scalars(select(CommentFile).where(CommentFile.comment_id.in_([item.id for item in comments])).order_by(CommentFile.id)).all()
+    by_comment = {}
+    for file in files:
+        by_comment.setdefault(file.comment_id, []).append(file)
+    return [comment_public(item, by_comment.get(item.id, ())) for item in comments]
 
 
 def status_change(db, task, user, status):
@@ -178,16 +202,18 @@ def delete_user(user_id: int, admin: User = Depends(admin_user), db: Session = D
         select(TaskEvent.id).where(TaskEvent.actor_id == user_id),
         select(TaskComment.id).where(TaskComment.author_id == user_id),
         select(TaskFile.id).where(TaskFile.uploaded_by == user_id),
-        select(DeadlineRequest.id).where(or_(DeadlineRequest.requester_id == user_id, DeadlineRequest.decided_by == user_id)),
+        select(CommentFile.id).where(CommentFile.uploaded_by == user_id),
+        select(DeadlineRequest.id).where(DeadlineRequest.requester_id == user_id),
     ))
     db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
-    db.execute(delete(TelegramLink).where(TelegramLink.user_id == user_id))
+    db.execute(delete(MessengerLink).where(MessengerLink.user_id == user_id))
     db.execute(delete(Notification).where(Notification.user_id == user_id))
     if has_history:
         item.deleted_at = now()
         item.is_active = False
         item.is_admin = False
-        item.telegram_chat_id = None
+        item.messenger_provider = None
+        item.messenger_user_id = None
         item.username = f'deleted_{item.id}_{secrets.token_hex(6)}'
         item.password_hash = hash_password(secrets.token_urlsafe(32))
     else:
@@ -250,7 +276,7 @@ def create_task(data: TaskIn, response: Response, user: User = Depends(current_u
 def task_detail(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     task = get_task(db, task_id, user)
     result = task_public(db, task, user)
-    result['comments'] = [comment_public(c) for c in db.scalars(select(TaskComment).where(TaskComment.task_id == task_id).order_by(TaskComment.id)).all()]
+    result['comments'] = comments_public(db, task_id)
     result['history'] = [event_public(e) for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.id.desc())).all()]
     result['files'] = [file_public(f) for f in db.scalars(select(TaskFile).where(TaskFile.task_id == task_id).order_by(TaskFile.id)).all()]
     result['deadline_requests'] = [deadline_request_public(r) for r in db.scalars(select(DeadlineRequest).where(DeadlineRequest.task_id == task_id).order_by(DeadlineRequest.id.desc())).all()]
@@ -263,6 +289,7 @@ def delete_task(task_id: int, admin: User = Depends(admin_user), db: Session = D
     if not task:
         raise HTTPException(404, 'Поручение не найдено')
     storage_keys = db.scalars(select(TaskFile.storage_key).where(TaskFile.task_id == task_id)).all()
+    storage_keys += db.scalars(select(CommentFile.storage_key).join(TaskComment, CommentFile.comment_id == TaskComment.id).where(TaskComment.task_id == task_id)).all()
     # Уведомления не имеют ON DELETE CASCADE; остальные дочерние записи удалит PostgreSQL.
     db.execute(delete(Notification).where(Notification.task_id == task_id))
     db.delete(task)
@@ -299,8 +326,8 @@ def transition_task(db: Session, task: Task, user: User, status: str, cancel_rea
             raise HTTPException(409, 'Нельзя завершить поручение')
         task.completed_at = now()
     elif status == 'cancelled':
-        if user.id != task.author_id and not user.is_admin:
-            raise HTTPException(403, 'Отменить может автор или администратор')
+        if user.id != task.author_id:
+            raise HTTPException(403, 'Отменить может только автор поручения')
         if task.status in {'cancelled', 'done'}:
             raise HTTPException(409, 'Поручение уже завершено')
         task.cancel_reason = (cancel_reason or '').strip() or None
@@ -327,11 +354,8 @@ def edit_task(task_id: int, data: TaskPatch, user: User = Depends(current_user),
         return transition_task(db, task, user, status, changes.get('cancel_reason'))
     if 'cancel_reason' in changes:
         raise HTTPException(422, 'Причина отмены указывается при смене статуса')
-    owner = user.id == task.author_id or user.is_admin
-    if not owner and (user.id != task.executor_id or set(changes) != {'executor_id'}):
-        raise HTTPException(403, 'Недостаточно прав для изменения поручения')
-    if not owner and task.status == 'review':
-        raise HTTPException(409, 'Поручение находится у проверяющего')
+    if user.id != task.author_id:
+        raise HTTPException(403, 'Изменять поручение может только его автор')
     if task.status in {'done', 'cancelled'}:
         raise HTTPException(409, 'Сначала возобновите поручение')
     if changes.get('executor_id') is None and 'executor_id' in changes:
@@ -386,10 +410,45 @@ def add_comment(task_id: int, data: CommentIn, response: Response, user: User = 
     return comment_public(comment)
 
 
+@app.post('/api/tasks/{task_id}/comments/with-files', status_code=201)
+def add_comment_with_files(task_id: int, response: Response, body: str = Form(default=''),
+                           uploads: list[UploadFile] | None = File(default=None),
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    task = get_task(db, task_id, user)
+    body = body.strip()
+    uploads = uploads or []
+    if not body and not uploads:
+        raise HTTPException(422, 'Добавьте текст или файл')
+    if len(body) > 20000:
+        raise HTTPException(422, 'Комментарий длиннее 20000 символов')
+    comment = TaskComment(task_id=task.id, author_id=user.id, body=body)
+    db.add(comment)
+    db.flush()
+    targets = []
+    files = []
+    try:
+        for upload in uploads:
+            filename, key, size, target = store_upload(upload)
+            targets.append(target)
+            item = CommentFile(comment_id=comment.id, uploaded_by=user.id, filename=filename,
+                               storage_key=key, mime_type=upload.content_type or 'application/octet-stream', size=size)
+            db.add(item)
+            files.append(item)
+        event(db, task, user, 'comment', {'body': body, 'files': [item.filename for item in files]})
+        db.commit()
+    except Exception:
+        db.rollback()
+        for target in targets:
+            target.unlink(missing_ok=True)
+        raise
+    response.headers['Location'] = f'/api/tasks/{task_id}/comments/{comment.id}'
+    return comment_public(comment, files)
+
+
 @app.get('/api/tasks/{task_id}/comments')
 def comments(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     get_task(db, task_id, user)
-    return [comment_public(item) for item in db.scalars(select(TaskComment).where(TaskComment.task_id == task_id).order_by(TaskComment.id)).all()]
+    return comments_public(db, task_id)
 
 
 @app.get('/api/tasks/{task_id}/comments/{comment_id}')
@@ -398,7 +457,8 @@ def comment_detail(task_id: int, comment_id: int, user: User = Depends(current_u
     comment = db.get(TaskComment, comment_id)
     if not comment or comment.task_id != task_id:
         raise HTTPException(404, 'Комментарий не найден')
-    return comment_public(comment)
+    files = db.scalars(select(CommentFile).where(CommentFile.comment_id == comment_id).order_by(CommentFile.id)).all()
+    return comment_public(comment, files)
 
 
 @app.get('/api/tasks/{task_id}/events')
@@ -456,7 +516,6 @@ def decide_deadline(task_id: int, request_id: int, data: DecisionIn, user: User 
         raise HTTPException(409, 'Запрос недоступен для решения')
     item.status = data.status
     item.decided_at = now()
-    item.decided_by = user.id
     if data.status == 'approved':
         old = task.due_at
         task.due_at = item.proposed_due_at
@@ -467,9 +526,7 @@ def decide_deadline(task_id: int, request_id: int, data: DecisionIn, user: User 
     return deadline_request_public(item)
 
 
-@app.post('/api/tasks/{task_id}/files', status_code=201)
-def upload_file(task_id: int, response: Response, upload: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    task = get_task(db, task_id, user)
+def store_upload(upload: UploadFile):
     filename = Path(upload.filename or 'file').name[:255]
     key = secrets.token_hex(24)
     directory = settings.data_dir / 'attachments'
@@ -483,6 +540,21 @@ def upload_file(task_id: int, response: Response, upload: UploadFile = File(...)
                 if size > 25 * 1024 * 1024:
                     raise HTTPException(413, 'Файл больше 25 МБ')
                 output.write(chunk)
+        return filename, key, size, target
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
+
+@app.post('/api/tasks/{task_id}/files', status_code=201)
+def upload_file(task_id: int, response: Response, upload: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    task = get_task(db, task_id, user)
+    if user.id != task.author_id:
+        raise HTTPException(403, 'Добавлять файлы поручения может только его автор')
+    if task.status in {'done', 'cancelled'}:
+        raise HTTPException(409, 'Сначала возобновите поручение')
+    filename, key, size, target = store_upload(upload)
+    try:
         item = TaskFile(task_id=task.id, uploaded_by=user.id, filename=filename, storage_key=key, mime_type=upload.content_type or 'application/octet-stream', size=size)
         db.add(item)
         event(db, task, user, 'file_added', {'filename': filename, 'size': size})
@@ -490,6 +562,7 @@ def upload_file(task_id: int, response: Response, upload: UploadFile = File(...)
         response.headers['Location'] = f'/api/tasks/{task_id}/files/{item.id}'
         return file_public(item)
     except Exception:
+        db.rollback()
         target.unlink(missing_ok=True)
         raise
 
@@ -512,27 +585,46 @@ def files(task_id: int, user: User = Depends(current_user), db: Session = Depend
     return [file_public(item) for item in db.scalars(select(TaskFile).where(TaskFile.task_id == task_id).order_by(TaskFile.id)).all()]
 
 
-@app.post('/api/telegram-links', status_code=201)
+@app.get('/api/tasks/{task_id}/comments/{comment_id}/files/{file_id}')
+def download_comment_file(task_id: int, comment_id: int, file_id: int,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    get_task(db, task_id, user)
+    comment = db.get(TaskComment, comment_id)
+    if not comment or comment.task_id != task_id:
+        raise HTTPException(404, 'Комментарий не найден')
+    item = db.get(CommentFile, file_id)
+    if not item or item.comment_id != comment_id:
+        raise HTTPException(404, 'Файл не найден')
+    target = settings.data_dir / 'attachments' / item.storage_key
+    if not target.is_file():
+        raise HTTPException(404, 'Файл отсутствует в хранилище')
+    return FileResponse(target, media_type=item.mime_type, filename=item.filename)
+
+
+@app.post('/api/messenger-links', status_code=201)
 def telegram_link(response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not settings.telegram_bot_token or not settings.telegram_bot_username:
         raise HTTPException(503, 'Имя Telegram-бота не настроено')
+    if not telegram_bot_ready():
+        raise HTTPException(503, 'Telegram-бот недоступен. Проверьте токен бота в настройках сервера.')
     code = ''.join(secrets.choice(LINK_ALPHABET) for _ in range(10))
-    db.execute(delete(TelegramLink).where(TelegramLink.user_id == user.id))
-    link = TelegramLink(user_id=user.id, token_hash=token_hash(code), expires_at=now() + timedelta(minutes=10))
+    db.execute(delete(MessengerLink).where(MessengerLink.user_id == user.id, MessengerLink.provider == 'telegram'))
+    link = MessengerLink(user_id=user.id, provider='telegram', token_hash=token_hash(code), expires_at=now() + timedelta(minutes=10))
     db.add(link)
     db.commit()
-    response.headers['Location'] = f'/api/telegram-links/{link.id}'
+    response.headers['Location'] = f'/api/messenger-links/{link.id}'
     return {'id': link.id, 'code': code, 'bot_url': f'https://t.me/{settings.telegram_bot_username}', 'expires_in': 600}
 
 
-@app.get('/api/telegram-links/{link_id}')
+@app.get('/api/messenger-links/{link_id}')
 def telegram_link_status(link_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    link = db.get(TelegramLink, link_id)
-    if link and link.user_id != user.id:
+    link = db.get(MessengerLink, link_id)
+    if link and (link.user_id != user.id or link.provider != 'telegram'):
         raise HTTPException(404, 'Код не найден')
     if link:
-        return {'status': 'pending' if link.expires_at >= now() else 'expired', 'telegram_connected': user.telegram_chat_id is not None}
-    replacement = db.scalar(select(TelegramLink.id).where(TelegramLink.user_id == user.id, TelegramLink.expires_at >= now()))
+        return {'status': 'pending' if link.expires_at >= now() else 'expired', 'telegram_connected': user.messenger_provider == 'telegram' and user.messenger_user_id is not None}
+    replacement = db.scalar(select(MessengerLink.id).where(MessengerLink.user_id == user.id, MessengerLink.provider == 'telegram', MessengerLink.expires_at >= now()))
     if replacement:
-        return {'status': 'replaced', 'telegram_connected': user.telegram_chat_id is not None}
-    return {'status': 'connected' if user.telegram_chat_id is not None else 'expired', 'telegram_connected': user.telegram_chat_id is not None}
+        return {'status': 'replaced', 'telegram_connected': user.messenger_provider == 'telegram' and user.messenger_user_id is not None}
+    connected = user.messenger_provider == 'telegram' and user.messenger_user_id is not None
+    return {'status': 'connected' if connected else 'expired', 'telegram_connected': connected}

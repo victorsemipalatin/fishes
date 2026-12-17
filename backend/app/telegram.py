@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from .auth import token_hash
 from .core import event, participant
 from .db import SessionLocal
-from .models import Notification, Task, TelegramLink, User, now
+from .models import MessengerLink, Notification, Task, User, now
 from .settings import settings
 
 
@@ -36,8 +36,8 @@ class MessengerAdapter(Protocol):
 
 
 class TelegramAdapter:
-    def __init__(self, token: str):
-        self.client = httpx.Client(base_url=f'https://api.telegram.org/bot{token}/', timeout=35)
+    def __init__(self, token: str, timeout: float = 35):
+        self.client = httpx.Client(base_url=f'https://api.telegram.org/bot{token}/', timeout=timeout)
 
     def api(self, method: str, payload: dict):
         response = self.client.post(method, json=payload)
@@ -87,10 +87,10 @@ def send_pending(adapter: MessengerAdapter):
         for item in rows:
             user = db.get(User, item.user_id)
             task = db.get(Task, item.task_id)
-            if not user or not task or not user.telegram_chat_id:
+            if not user or not task or user.messenger_provider != 'telegram' or not user.messenger_user_id:
                 continue
             try:
-                adapter.send_assignment(user.telegram_chat_id, task, item.kind)
+                adapter.send_assignment(int(user.messenger_user_id), task, item.kind)
                 item.status = 'sent'
                 item.sent_at = now()
                 item.last_error = None
@@ -108,7 +108,7 @@ def handle_connect(adapter: TelegramAdapter, chat_id: int, code: str):
         adapter.text(chat_id, 'Неверный формат кода. ' + LINK_HELP)
         return
     with SessionLocal() as db:
-        link = db.scalar(select(TelegramLink).where(TelegramLink.token_hash == token_hash(code)))
+        link = db.scalar(select(MessengerLink).where(MessengerLink.provider == 'telegram', MessengerLink.token_hash == token_hash(code)))
         if not link or link.expires_at < now():
             adapter.text(chat_id, 'Код неверен или срок его действия истёк. Создайте новый в профиле на сайте.')
             return
@@ -116,10 +116,13 @@ def handle_connect(adapter: TelegramAdapter, chat_id: int, code: str):
         if not user or not user.is_active:
             adapter.text(chat_id, 'Учётная запись недоступна.')
             return
-        other = db.scalar(select(User).where(User.telegram_chat_id == chat_id))
+        other = db.scalar(select(User).where(User.messenger_provider == 'telegram', User.messenger_user_id == str(chat_id)))
         if other and other.id != user.id:
-            other.telegram_chat_id = None
-        user.telegram_chat_id = chat_id
+            other.messenger_provider = None
+            other.messenger_user_id = None
+            db.flush()
+        user.messenger_provider = 'telegram'
+        user.messenger_user_id = str(chat_id)
         db.delete(link)
         db.commit()
         adapter.text(chat_id, f'Аккаунт {user.full_name} подключён. Уведомления о поручениях будут приходить сюда.')
@@ -145,7 +148,7 @@ def handle_seen(adapter: TelegramAdapter, callback: dict):
     chat_id = callback['from']['id']
     task_id = int(callback.get('data', '').split(':', 1)[1])
     with SessionLocal() as db:
-        user = db.scalar(select(User).where(User.telegram_chat_id == chat_id))
+        user = db.scalar(select(User).where(User.messenger_provider == 'telegram', User.messenger_user_id == str(chat_id)))
         task = db.get(Task, task_id)
         if not user or not task or user.id not in {task.executor_id, task.reviewer_id}:
             adapter.answer(callback['id'], 'Поручение недоступно')

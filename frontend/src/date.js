@@ -1,3 +1,19 @@
+export function maskDate(value) {
+  const digits = value.replace(/\D/g, '').slice(0, 8)
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join('.')
+}
+
+export function maskTime(value) {
+  const digits = value.replace(/\D/g, '').slice(0, 4)
+  return [digits.slice(0, 2), digits.slice(2)].filter(Boolean).join(':')
+}
+
+export function parseTime(value) {
+  if (!/^\d{2}:\d{2}$/.test(value)) return null
+  const [hours, minutes] = value.split(':').map(Number)
+  return hours < 24 && minutes < 60 ? value : null
+}
+
 export function parseDate(value) {
   const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim())
   if (!match) return null
@@ -17,7 +33,7 @@ export function formatDate(isoDate) {
 
 export function dueIso(displayDate, time = '') {
   const date = parseDate(displayDate)
-  if (!date) return null
+  if (!date || (time && !parseTime(time))) return null
   const result = new Date(`${date}T${time || '23:59'}`)
   return Number.isNaN(result.getTime()) ? null : result.toISOString()
 }

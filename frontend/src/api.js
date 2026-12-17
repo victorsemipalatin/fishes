@@ -27,6 +27,7 @@ const fieldNames = {
 }
 
 function errorMessage(payload, status) {
+  if (status === 503 && typeof payload?.detail === 'string' && payload.detail.trim()) return payload.detail
   if (status >= 500) return 'Ошибка сервера. Попробуйте ещё раз позже.'
   const detail = payload?.detail
   if (typeof detail === 'string' && detail.trim()) return detail

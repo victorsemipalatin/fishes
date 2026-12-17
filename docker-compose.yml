@@ -16,6 +16,8 @@ x-backend: &backend
 services:
   db:
     image: postgres:16-alpine
+    ports:
+      - "127.0.0.1:${FISHES_DB_PORT:-55432}:5432"
     environment:
       POSTGRES_USER: fishes_app
       POSTGRES_PASSWORD: ${FISHES_DB_PASSWORD:?Set FISHES_DB_PASSWORD in .env}

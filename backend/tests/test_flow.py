@@ -50,10 +50,10 @@ def test_full_task_flow():
     assert ok(e1.get(f'/api/tasks/{tid}'))['status'] == 'read'
     assert ok(e1.patch(f'/api/tasks/{tid}', json={'status': 'in_progress'}))['status'] == 'in_progress'
     ok(e1.post(f'/api/tasks/{tid}/comments', json={'body': 'Приступил к работе'}), 201)
-    ok(e1.post(f'/api/tasks/{tid}/files', files={'upload': ('note.txt', b'hello', 'text/plain')}), 201)
+    ok(a.post(f'/api/tasks/{tid}/files', files={'upload': ('note.txt', b'hello', 'text/plain')}), 201)
     request = ok(e1.post(f'/api/tasks/{tid}/deadline-requests', json={'proposed_due_at': (now()+timedelta(days=5)).isoformat(), 'reason': 'Нужны дополнительные данные'}), 201)
     assert ok(a.patch(f'/api/tasks/{tid}/deadline-requests/{request["id"]}', json={'status': 'approved'}))['status'] == 'approved'
-    assert ok(e1.patch(f'/api/tasks/{tid}', json={'executor_id': second.id}))['status'] == 'in_progress'
+    assert ok(a.patch(f'/api/tasks/{tid}', json={'executor_id': second.id}))['status'] == 'in_progress'
     assert ok(e1.get(f'/api/tasks/{tid}'))['status'] == 'in_progress'  # бывший участник сохраняет доступ
     assert ok(e2.get(f'/api/tasks/{tid}'))['unread']
     ok(e2.put(f'/api/tasks/{tid}/read-receipts/me'))
@@ -115,6 +115,7 @@ def test_telegram_queue_and_read_button(monkeypatch):
     e = signed_client(executor)
     monkeypatch.setattr(settings, 'telegram_bot_token', 'test-token')
     monkeypatch.setattr(settings, 'telegram_bot_username', 'test_bot')
+    monkeypatch.setattr('app.main.telegram_bot_ready', lambda: True)
     task = ok(a.post('/api/tasks', json={'title': 'Задача для Telegram', 'type': 'urgent', 'executor_id': executor.id, 'due_at': (now()+timedelta(days=1)).isoformat()}), 201)
     tid = task['id']
     monkeypatch.setattr(settings, 'app_base_url', 'http://localhost:5173')
@@ -128,12 +129,12 @@ def test_telegram_queue_and_read_button(monkeypatch):
     adapter = FakeTelegram()
     send_pending(adapter)
     assert not adapter.sent  # без подключения задача ждёт в очереди
-    first = ok(e.post('/api/telegram-links'), 201)
+    first = ok(e.post('/api/messenger-links'), 201)
     assert len(first['code']) == 10 and first['bot_url'] == 'https://t.me/test_bot'
-    assert ok(e.get(f"/api/telegram-links/{first['id']}"))['status'] == 'pending'
-    assert a.get(f"/api/telegram-links/{first['id']}").status_code == 404
-    second = ok(e.post('/api/telegram-links'), 201)
-    assert ok(e.get(f"/api/telegram-links/{first['id']}"))['status'] == 'replaced'
+    assert ok(e.get(f"/api/messenger-links/{first['id']}"))['status'] == 'pending'
+    assert a.get(f"/api/messenger-links/{first['id']}").status_code == 404
+    second = ok(e.post('/api/messenger-links'), 201)
+    assert ok(e.get(f"/api/messenger-links/{first['id']}"))['status'] == 'replaced'
     chat_id = 5_412_118_400  # реальные Telegram ID могут превышать предел INTEGER
     handle_private_message(adapter, chat_id, '/start')
     assert 'код' in adapter.texts[-1][1].lower()
@@ -143,7 +144,7 @@ def test_telegram_queue_and_read_button(monkeypatch):
     assert adapter.texts[-1][0] == chat_id
     assert 'аккаунт' in adapter.texts[-1][1].lower()
     assert 'подключён' in adapter.texts[-1][1].lower()
-    assert ok(e.get(f"/api/telegram-links/{second['id']}"))['status'] == 'connected'
+    assert ok(e.get(f"/api/messenger-links/{second['id']}"))['status'] == 'connected'
     assert ok(e.get('/api/sessions/current'))['user']['telegram_connected']
     handle_private_message(adapter, 987654321, f"/connect {second['code']}")
     assert 'неверен' in adapter.texts[-1][1].lower()

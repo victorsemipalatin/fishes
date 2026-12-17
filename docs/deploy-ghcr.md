@@ -62,14 +62,14 @@ chmod 600 .env
 
 ```dotenv
 FISHES_DB_PASSWORD=СЛУЧАЙНЫЙ_ПАРОЛЬ_ИЗ_БУКВ_И_ЦИФР
-TELEGRAM_BOT_TOKEN=ТОКЕН_БОТА
+TELEGRAM_BOT_TOKEN=ТОКЕН_БОТА_TELEGRAM
 TELEGRAM_BOT_USERNAME=ИМЯ_БОТА_БЕЗ_СИМВОЛА_@
 APP_BASE_URL=https://ВАШ_ДОМЕН
 FISHES_BACKEND_IMAGE=ghcr.io/OWNER/REPOSITORY/backend:latest
 FISHES_WEB_IMAGE=ghcr.io/OWNER/REPOSITORY/web:latest
 ```
 
-Для пароля PostgreSQL сгенерируйте значение командой `openssl rand -hex 24`. Сохраните существующие значения `.env`, если приложение уже запускалось: особенно пароль БД и токен Telegram. Не заменяйте пароль БД при работающей базе без отдельной процедуры смены пароля.
+Для пароля PostgreSQL сгенерируйте значение командой `openssl rand -hex 24`. Сохраните существующий пароль БД, если приложение уже запускалось. Если учётные записи уже связаны с Telegram, повторная привязка не требуется. Не заменяйте пароль БД при работающей базе без отдельной процедуры смены пароля.
 
 ### Доступ к сайту
 

@@ -12,7 +12,8 @@ def user_public(user: User | None):
     return {'id': user.id, 'username': '' if user.deleted_at else user.username,
             'full_name': f'{user.full_name} (удалён)' if user.deleted_at else user.full_name,
             'is_admin': user.is_admin, 'is_active': user.is_active,
-            'telegram_connected': user.telegram_chat_id is not None, 'is_deleted': user.deleted_at is not None}
+            'telegram_connected': user.messenger_provider == 'telegram' and user.messenger_user_id is not None,
+            'is_deleted': user.deleted_at is not None}
 
 
 def can_view(db: Session, task: Task, user: User) -> bool:
